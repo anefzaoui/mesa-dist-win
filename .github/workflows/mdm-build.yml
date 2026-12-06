@@ -80,6 +80,7 @@ jobs:
           d="llvm-project-$V.src"
           tar --force-local -xJf /c/llvm.tar.xz -C /c/llvm-src --strip-components=1 \
             --exclude="$d/llvm/test" --exclude="$d/llvm/unittests" --exclude="$d/llvm/docs" \
+            --exclude="$d/llvm/utils/mlgo-utils" \
             "$d/llvm" "$d/cmake" "$d/third-party"
           rm /c/llvm.tar.xz
           ls /c/llvm-src
