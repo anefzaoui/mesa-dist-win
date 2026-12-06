@@ -249,18 +249,18 @@ jobs:
         run: >-
           python mdm/package.py --version $env:VERSION --tag $env:TAG --repo $env:REPO
           --x64 built/mesa-x64/x64 --x86 built/mesa-x86/x86 --licenses built/mesa-x64/licenses
-          --out dist
+          --out mdm-dist
       - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8  # v4.2.2
         if: github.ref_type == 'tag'
         with:
           subject-path: |
-            dist/*.7z
+            mdm-dist/*.7z
             built/mesa-x64/x64/*.dll
             built/mesa-x86/x86/*.dll
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
         with:
           name: dist
-          path: dist
+          path: mdm-dist
           retention-days: 14
       - name: Release
         if: github.ref_type == 'tag'
@@ -270,7 +270,7 @@ jobs:
           VERSION: ${{ steps.tag.outputs.version }}
         run: |
           $p = Get-Content mdm/pins.json -Raw | ConvertFrom-Json
-          $sums = Get-Content dist/SHA256SUMS.txt -Raw
+          $sums = Get-Content mdm-dist/SHA256SUMS.txt -Raw
           $notes = @"
           Mesa $env:VERSION llvmpipe (opengl32.dll + libgallium_wgl.dll) for Windows 7 SP1 and later, x64 and x86, built by this repository's workflow for Mister Download Manager.
 
@@ -285,6 +285,6 @@ jobs:
           $sums
           ``````
           "@
-          $assets = (Get-ChildItem dist -File).FullName
+          $assets = (Get-ChildItem mdm-dist -File).FullName
           gh release create $env:TAG @assets --repo $env:GITHUB_REPOSITORY --target $env:GITHUB_SHA `
             --title "Mesa $env:VERSION llvmpipe for MDM ($env:TAG)" --notes $notes --prerelease
