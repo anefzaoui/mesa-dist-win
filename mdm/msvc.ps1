@@ -8,8 +8,11 @@ function Enter-MsvcShell {
         [Parameter(Mandatory)] [string] $Toolset
     )
     $vswhere = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio\Installer\vswhere.exe'
-    $vs = & $vswhere -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
-    if (-not $vs) { throw 'no Visual Studio with the C++ tools' }
+    # The Visual Studio that has this toolset (VS 2022 for 14.44), wherever newer ones are installed.
+    $vs = & $vswhere -all -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath |
+        Where-Object { Get-ChildItem (Join-Path $_ 'VC\Tools\MSVC') -Filter "$Toolset.*" -ErrorAction SilentlyContinue } |
+        Select-Object -First 1
+    if (-not $vs) { throw "no Visual Studio with MSVC toolset $Toolset" }
     Import-Module (Join-Path $vs 'Common7\Tools\Microsoft.VisualStudio.DevShell.dll')
     $target = @{ x64 = 'amd64'; x86 = 'x86' }[$Arch]
     # The 64-bit compiler for both processors (mesa-dist-win's -Thost=x64): a 32-bit one runs out

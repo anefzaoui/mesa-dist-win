@@ -70,7 +70,7 @@ jobs:
           $got = (Get-FileHash C:\llvm.tar.xz -Algorithm SHA256).Hash.ToLower()
           if ($got -ne $env:SHA256) { throw "LLVM's tarball: SHA-256 $got, pinned $env:SHA256" }
           "LLVM tarball SHA-256 $got matches the pin"
-      - name: Unpack (llvm, cmake, third-party only)
+      - name: Unpack (llvm, cmake, third-party, libc only)
         if: steps.cache.outputs.cache-hit != 'true'
         shell: bash
         env:
@@ -81,7 +81,9 @@ jobs:
           tar --force-local -xJf /c/llvm.tar.xz -C /c/llvm-src --strip-components=1 \
             --exclude="$d/llvm/test" --exclude="$d/llvm/unittests" --exclude="$d/llvm/docs" \
             --exclude="$d/llvm/utils/mlgo-utils" \
-            "$d/llvm" "$d/cmake" "$d/third-party"
+            --exclude="$d/libc/test" --exclude="$d/libc/benchmarks" --exclude="$d/libc/fuzzing" \
+            --exclude="$d/libc/docs" \
+            "$d/llvm" "$d/cmake" "$d/third-party" "$d/libc"
           rm /c/llvm.tar.xz
           ls /c/llvm-src
       - name: Build LLVM

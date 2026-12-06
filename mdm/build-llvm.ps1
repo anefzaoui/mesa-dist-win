@@ -2,11 +2,16 @@
 # static runtime, the X86 target only, no tools but llvm-config (Mesa's meson finds LLVM with it).
 #
 #   ./mdm/build-llvm.ps1 -Arch x64 -Source <llvm-project-X.src folder> -Out <install folder>
+#
+# <llvm-project-X.src folder> holds llvm/, cmake/, third-party/ and libc/ (LLVM 23's CMakeLists
+# needs libc's shared headers) from the monorepo tarball.
 
 param(
     [Parameter(Mandatory)] [ValidateSet('x64', 'x86')] [string] $Arch,
     [Parameter(Mandatory)] [string] $Source,
-    [Parameter(Mandatory)] [string] $Out
+    [Parameter(Mandatory)] [string] $Out,
+    # Configure only (to try a new pin or option quickly), no build.
+    [switch] $ConfigureOnly
 )
 $ErrorActionPreference = 'Stop'
 $pins = Get-Content (Join-Path $PSScriptRoot 'pins.json') -Raw | ConvertFrom-Json
@@ -28,6 +33,7 @@ $config = @(
     '-DLLVM_INCLUDE_TESTS=OFF',
     '-DLLVM_INCLUDE_EXAMPLES=OFF',
     '-DLLVM_INCLUDE_BENCHMARKS=OFF',
+    '-DLLVM_INCLUDE_DOCS=OFF',
     '-DLLVM_BUILD_LLVM_C_DYLIB=OFF',
     '-DLLVM_ENABLE_DIA_SDK=OFF',
     '-DLLVM_BUILD_TOOLS=OFF',
@@ -42,6 +48,7 @@ $config = @(
 Write-Host "cmake $($config -join ' ')"
 cmake -S (Join-Path $Source 'llvm') -B $build @config
 if ($LASTEXITCODE) { throw "cmake: $LASTEXITCODE" }
+if ($ConfigureOnly) { return }
 ninja -C $build install
 if ($LASTEXITCODE) { throw "ninja install: $LASTEXITCODE" }
 ninja -C $build llvm-config
