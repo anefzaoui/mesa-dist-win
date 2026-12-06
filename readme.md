@@ -1,3 +1,56 @@
+# Mister Download Manager's build of Mesa llvmpipe
+
+This is [Mister Download Manager](https://misterdownloadmanager.com)'s fork of
+[pal1000/mesa-dist-win](https://github.com/pal1000/mesa-dist-win). MDM draws its windows with
+OpenGL. On a PC with no graphics driver that can do it (Windows 7, virtual machines, Windows
+Server, Remote Desktop), it offers Mesa's software renderer, **llvmpipe**. This fork builds that
+renderer from source in GitHub Actions, so the DLLs MDM offers come from a build anyone can
+check.
+
+**What it builds:** only what MDM uses. Mesa's desktop OpenGL drawn by llvmpipe
+(`opengl32.dll` and `libgallium_wgl.dll`), for x64 and x86, with MSVC, the static runtime and
+LLVM linked in. It runs on Windows 7 SP1 and later. The build follows mesa-dist-win's scripts
+(LLVM's configuration, Mesa's options, its `s3tc` and `regex` patches) and leaves the rest out.
+pal1000's full packages (every driver, MinGW builds, the deployment tools) stay upstream.
+
+**How a release is made and checked** ([workflow](.github/workflows/mdm-build.yml),
+[pins](mdm/pins.json)):
+
+1. Mesa's release tarball comes from archive.mesa3d.org. It must have the SHA-256 that Mesa
+   publishes in its release notes, pinned in `mdm/pins.json`. LLVM's tarball comes from its
+   GitHub release, also pinned by SHA-256. win_flex_bison and the Python build tools are pinned
+   by hash too. Every action is pinned by commit, and the workflow token can only read, except
+   in the release job.
+2. LLVM is built once per pin and cached. Mesa is then built with `-Dmin-windows-version=7`.
+3. Windows 7 SP1 check: every function the DLLs import must exist on Windows 7 SP1. The check
+   is MDM's own (`tools/win7/imports.py` and its list, at a pinned commit of
+   [MDM's repository](https://github.com/anefzaoui/misterdownloadmanager)), plus
+   [`mdm/mesa-imports.tsv`](mdm/mesa-imports.tsv) for the functions only Mesa imports. A header
+   asking for a newer Windows, or Windows 8's `ProcessPrng`, fails the build.
+4. The DLLs draw once on the runner (no GPU there): llvmpipe must be the renderer and a cleared
+   pixel must read back ([`mdm/smoke_gl.py`](mdm/smoke_gl.py)).
+5. On a `mdm-<mesa version>-<n>` tag, a release gets one 7z per processor
+   (`x64/` or `x86/` inside, as in mesa-dist-win's archive), `SHA256SUMS.txt` (each archive,
+   and each DLL inside it) and `mdm-mesa-lines.txt`. That last file holds the `mesa` lines of
+   MDM's helper list. MDM installs a build only after its maintainer has put those lines in
+   that list and signed it with MDM's release key, and it checks every file against them.
+   GitHub's build provenance is attached: `gh attestation verify <file> --repo anefzaoui/mesa-dist-win`.
+6. Code signing (SignPath) comes later. The workflow marks where it goes.
+
+A weekly job ([mdm-bump.yml](.github/workflows/mdm-bump.yml)) looks for a newer Mesa release
+(once its SHA-256 is published) and a newer LLVM of the same major. When it finds one, it opens a
+pull request that bumps the pin and starts the build. It never pushes to the default branch.
+
+Licences: Mesa is MIT (and others for some parts, see its `docs/license.rst`). LLVM is Apache 2.0
+with LLVM exceptions. mesa-dist-win's scripts are MIT ([LICENSE](LICENSE), © pal1000). Each
+archive carries these licences in `licenses/`. The MDM additions here (`mdm/`, the `mdm-*`
+workflows) are MIT too. All credit for mesa-dist-win goes to pal1000. Please report problems
+with this build here, not upstream.
+
+pal1000's own readme follows, unchanged.
+
+---
+
 # Table of Contents
 - [Downloads](#downloads)
 - [Sponsorship](#sponsorship)

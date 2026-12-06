@@ -1,0 +1,287 @@
+name: MDM llvmpipe build
+
+# Mister Download Manager's own build of Mesa's llvmpipe for Windows (x64, x86): opengl32.dll and
+# libgallium_wgl.dll from Mesa's release tarball and LLVM's, both pinned with their SHA-256 in
+# mdm/pins.json, built with MSVC as mesa-dist-win builds them, checked for Windows 7 SP1 with
+# MDM's own import check, drawn once on the runner, and, on an mdm-<mesa version>-<n> tag,
+# published as a release with SHA256SUMS.txt and MDM's list lines. LLVM is cached: it is only
+# rebuilt when its pin, the toolset or its build script changes.
+
+on:
+  push:
+    tags: ['mdm-*']
+  pull_request:
+    paths:
+      - 'mdm/**'
+      - '.github/workflows/mdm-build.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: mdm-build-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  llvm:
+    name: LLVM (${{ matrix.arch }})
+    runs-on: windows-2022
+    timeout-minutes: 300
+    strategy:
+      fail-fast: false
+      matrix:
+        arch: [x64, x86]
+    defaults:
+      run:
+        shell: pwsh
+    outputs:
+      key: ${{ steps.pins.outputs.key }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Read pins
+        id: pins
+        run: |
+          $p = Get-Content mdm/pins.json -Raw | ConvertFrom-Json
+          "version=$($p.llvm.version)" >> $env:GITHUB_OUTPUT
+          "url=$($p.llvm.url)" >> $env:GITHUB_OUTPUT
+          "sha256=$($p.llvm.sha256)" >> $env:GITHUB_OUTPUT
+          # What goes into LLVM: its pin, the toolset and the scripts that build it.
+          $inputs = ($p.llvm | ConvertTo-Json -Compress) + $p.msvc_toolset
+          $inputs += (Get-Content mdm/build-llvm.ps1, mdm/msvc.ps1 -Raw) -join ''
+          $sha = [System.Security.Cryptography.SHA256]::Create()
+          $key = -join ($sha.ComputeHash([Text.Encoding]::UTF8.GetBytes($inputs)) | ForEach-Object { $_.ToString('x2') })
+          "key=$key" >> $env:GITHUB_OUTPUT
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6.1.0
+        id: cache
+        with:
+          path: C:\llvm-install
+          key: llvm-${{ matrix.arch }}-${{ steps.pins.outputs.key }}
+          lookup-only: true
+      - name: Download LLVM's source and check its SHA-256
+        if: steps.cache.outputs.cache-hit != 'true'
+        env:
+          URL: ${{ steps.pins.outputs.url }}
+          SHA256: ${{ steps.pins.outputs.sha256 }}
+        run: |
+          Invoke-WebRequest -UseBasicParsing $env:URL -OutFile C:\llvm.tar.xz
+          $got = (Get-FileHash C:\llvm.tar.xz -Algorithm SHA256).Hash.ToLower()
+          if ($got -ne $env:SHA256) { throw "LLVM's tarball: SHA-256 $got, pinned $env:SHA256" }
+          "LLVM tarball SHA-256 $got matches the pin"
+      - name: Unpack (llvm, cmake, third-party only)
+        if: steps.cache.outputs.cache-hit != 'true'
+        shell: bash
+        env:
+          V: ${{ steps.pins.outputs.version }}
+        run: |
+          mkdir -p /c/llvm-src
+          d="llvm-project-$V.src"
+          tar --force-local -xJf /c/llvm.tar.xz -C /c/llvm-src --strip-components=1 \
+            --exclude="$d/llvm/test" --exclude="$d/llvm/unittests" --exclude="$d/llvm/docs" \
+            "$d/llvm" "$d/cmake" "$d/third-party"
+          rm /c/llvm.tar.xz
+          ls /c/llvm-src
+      - name: Build LLVM
+        if: steps.cache.outputs.cache-hit != 'true'
+        run: ./mdm/build-llvm.ps1 -Arch ${{ matrix.arch }} -Source C:\llvm-src -Out C:\llvm-install
+      - name: Save LLVM
+        if: steps.cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6.1.0
+        with:
+          path: C:\llvm-install
+          key: llvm-${{ matrix.arch }}-${{ steps.pins.outputs.key }}
+
+  mesa:
+    name: Mesa llvmpipe (${{ matrix.arch }})
+    needs: llvm
+    runs-on: windows-2022
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: x64
+            python: x64
+          - arch: x86
+            python: x86
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Read pins
+        id: pins
+        run: |
+          $p = Get-Content mdm/pins.json -Raw | ConvertFrom-Json
+          "version=$($p.mesa.version)" >> $env:GITHUB_OUTPUT
+          "url=$($p.mesa.url)" >> $env:GITHUB_OUTPUT
+          "sha256=$($p.mesa.sha256)" >> $env:GITHUB_OUTPUT
+          "fb_url=$($p.winflexbison.url)" >> $env:GITHUB_OUTPUT
+          "fb_sha256=$($p.winflexbison.sha256)" >> $env:GITHUB_OUTPUT
+          "check_repo=$($p.mdm_win7_check.repository)" >> $env:GITHUB_OUTPUT
+          "check_commit=$($p.mdm_win7_check.commit)" >> $env:GITHUB_OUTPUT
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6.1.0
+        with:
+          path: C:\llvm-install
+          key: llvm-${{ matrix.arch }}-${{ needs.llvm.outputs.key }}
+          fail-on-cache-miss: true
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7.1.0
+        with:
+          python-version: '3.13'
+          architecture: x64
+      - name: Build tools (meson, mako, ninja; hash-pinned)
+        run: python -m pip install --require-hashes --no-deps -r mdm/requirements.txt
+      - name: Download Mesa's source and check its SHA-256 (from Mesa's release notes)
+        env:
+          URL: ${{ steps.pins.outputs.url }}
+          SHA256: ${{ steps.pins.outputs.sha256 }}
+          FB_URL: ${{ steps.pins.outputs.fb_url }}
+          FB_SHA256: ${{ steps.pins.outputs.fb_sha256 }}
+        run: |
+          Invoke-WebRequest -UseBasicParsing $env:URL -OutFile C:\mesa.tar.xz
+          $got = (Get-FileHash C:\mesa.tar.xz -Algorithm SHA256).Hash.ToLower()
+          if ($got -ne $env:SHA256) { throw "Mesa's tarball: SHA-256 $got, pinned $env:SHA256" }
+          "Mesa tarball SHA-256 $got matches the pin"
+          Invoke-WebRequest -UseBasicParsing $env:FB_URL -OutFile C:\winflexbison.zip
+          $got = (Get-FileHash C:\winflexbison.zip -Algorithm SHA256).Hash.ToLower()
+          if ($got -ne $env:FB_SHA256) { throw "win_flex_bison: SHA-256 $got, pinned $env:FB_SHA256" }
+          Expand-Archive C:\winflexbison.zip C:\winflexbison
+      - name: Unpack and patch (mesa-dist-win's s3tc and regex patches)
+        shell: bash
+        run: |
+          mkdir -p /c/mesa-src
+          tar --force-local -xJf /c/mesa.tar.xz -C /c/mesa-src --strip-components=1
+          cd /c/mesa-src
+          for p in s3tc fix-regex-static-link; do
+            patch -Np1 --no-backup-if-mismatch -r - -i "$GITHUB_WORKSPACE/patches/$p.patch"
+          done
+      - name: Build Mesa
+        run: >-
+          ./mdm/build-mesa.ps1 -Arch ${{ matrix.arch }} -Source C:\mesa-src -Llvm C:\llvm-install
+          -FlexBison C:\winflexbison -Out C:\mesa-install
+      - name: MDM's Windows 7 import check, from its repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          repository: ${{ steps.pins.outputs.check_repo }}
+          ref: ${{ steps.pins.outputs.check_commit }}
+          path: mdm-repo
+          sparse-checkout: tools/win7
+          persist-credentials: false
+      - name: Windows 7 SP1 has every import
+        run: python mdm/win7check.py mdm-repo/tools/win7 C:\mesa-install\bin\opengl32.dll C:\mesa-install\bin\libgallium_wgl.dll
+      - name: Every import (for the log)
+        run: python mdm-repo/tools/win7/imports.py list C:\mesa-install\bin\opengl32.dll C:\mesa-install\bin\libgallium_wgl.dll
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7.1.0
+        id: smoke-python
+        with:
+          python-version: '3.13'
+          architecture: ${{ matrix.python }}
+          update-environment: false
+      - name: Draw once on the runner (no GPU here, llvmpipe draws)
+        env:
+          PY: ${{ steps.smoke-python.outputs.python-path }}
+        run: |
+          & $env:PY mdm/smoke_gl.py C:\mesa-install\bin
+          if ($LASTEXITCODE) { throw "smoke: $LASTEXITCODE" }
+      - name: Collect the DLLs and licences
+        shell: bash
+        run: |
+          mkdir -p out/${{ matrix.arch }} out/licenses
+          cp /c/mesa-install/bin/opengl32.dll /c/mesa-install/bin/libgallium_wgl.dll out/${{ matrix.arch }}/
+          cp /c/mesa-src/docs/license.rst out/licenses/mesa-license.rst
+          cp /c/llvm-install/LICENSE.TXT out/licenses/llvm-LICENSE.txt
+          cp LICENSE out/licenses/mesa-dist-win-LICENSE.txt
+          sha256sum out/${{ matrix.arch }}/*
+      # SIGNING (SignPath, not live yet): once MDM's SignPath project is approved, the DLLs in
+      # out/<arch>/ are signed here (Authenticode, SHA-256), before any checksum is taken, with
+      # signpath/github-action-submit-signing-request pinned by SHA and its own environment.
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
+        with:
+          name: mesa-${{ matrix.arch }}
+          path: out
+          retention-days: 14
+
+  release:
+    name: Checksums and release
+    needs: mesa
+    runs-on: windows-2022
+    timeout-minutes: 30
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333  # v8.0.2
+        with:
+          path: built
+      - name: Tag and pins agree
+        id: tag
+        env:
+          REF_TYPE: ${{ github.ref_type }}
+          REF_NAME: ${{ github.ref_name }}
+        run: |
+          $v = (Get-Content mdm/pins.json -Raw | ConvertFrom-Json).mesa.version
+          "version=$v" >> $env:GITHUB_OUTPUT
+          if ($env:REF_TYPE -eq 'tag') {
+            if ($env:REF_NAME -notmatch "^mdm-$([regex]::Escape($v))-\d+$") { throw "tag $env:REF_NAME isn't mdm-$v-<n>" }
+            "tag=$env:REF_NAME" >> $env:GITHUB_OUTPUT
+          } else {
+            "tag=mdm-$v-0" >> $env:GITHUB_OUTPUT
+          }
+      - name: Pack, checksums, MDM's list lines
+        env:
+          VERSION: ${{ steps.tag.outputs.version }}
+          TAG: ${{ steps.tag.outputs.tag }}
+          REPO: ${{ github.repository }}
+        run: >-
+          python mdm/package.py --version $env:VERSION --tag $env:TAG --repo $env:REPO
+          --x64 built/mesa-x64/x64 --x86 built/mesa-x86/x86 --licenses built/mesa-x64/licenses
+          --out dist
+      - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8  # v4.2.2
+        if: github.ref_type == 'tag'
+        with:
+          subject-path: |
+            dist/*.7z
+            built/mesa-x64/x64/*.dll
+            built/mesa-x86/x86/*.dll
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
+        with:
+          name: dist
+          path: dist
+          retention-days: 14
+      - name: Release
+        if: github.ref_type == 'tag'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.tag.outputs.tag }}
+          VERSION: ${{ steps.tag.outputs.version }}
+        run: |
+          $p = Get-Content mdm/pins.json -Raw | ConvertFrom-Json
+          $sums = Get-Content dist/SHA256SUMS.txt -Raw
+          $notes = @"
+          Mesa $env:VERSION llvmpipe (opengl32.dll + libgallium_wgl.dll) for Windows 7 SP1 and later, x64 and x86, built by this repository's workflow for Mister Download Manager.
+
+          - Mesa $($p.mesa.version) from $($p.mesa.url) (SHA-256 $($p.mesa.sha256), as published in Mesa's release notes)
+          - LLVM $($p.llvm.version) from $($p.llvm.url) (SHA-256 $($p.llvm.sha256))
+          - MSVC toolset $($p.msvc_toolset), static runtime; ``-Dmin-windows-version=7``
+          - Checked: every import exists on Windows 7 SP1 (Mister Download Manager's import check); drawn once with llvmpipe on the runner
+          - Build provenance: ``gh attestation verify <file> --repo $env:GITHUB_REPOSITORY``
+          - Not signed yet (SignPath pending)
+
+          ``````
+          $sums
+          ``````
+          "@
+          $assets = (Get-ChildItem dist -File).FullName
+          gh release create $env:TAG @assets --repo $env:GITHUB_REPOSITORY --target $env:GITHUB_SHA `
+            --title "Mesa $env:VERSION llvmpipe for MDM ($env:TAG)" --notes $notes --prerelease

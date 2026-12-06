@@ -1,0 +1,70 @@
+name: MDM pin bump
+
+# Weekly: is there a newer Mesa release (with its SHA-256 published), or a newer LLVM of the pinned
+# major? Then pin it on a branch of its own, open a pull request, and start the build on that
+# branch (a pull request opened by this workflow's token starts no workflow by itself). Never
+# pushes to the default branch: a person reviews, merges and tags.
+
+on:
+  schedule:
+    - cron: '17 4 * * 1'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: mdm-bump
+  cancel-in-progress: false
+
+jobs:
+  bump:
+    name: Bump ${{ matrix.what }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: write        # the bump branch only
+      pull-requests: write   # its pull request
+      actions: write         # start the build on it
+    strategy:
+      fail-fast: false
+      max-parallel: 1
+      matrix:
+        what: [mesa, llvm]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Look for a newer ${{ matrix.what }}
+        id: bump
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 mdm/bump.py ${{ matrix.what }}
+      - name: Branch, pull request, build
+        if: steps.bump.outputs.version != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          WHAT: ${{ matrix.what }}
+          VERSION: ${{ steps.bump.outputs.version }}
+          REPO: ${{ github.repository }}
+          BASE: ${{ github.event.repository.default_branch }}
+        run: |
+          branch="mdm-bump/$WHAT-$VERSION"
+          if git ls-remote --exit-code "https://github.com/$REPO.git" "refs/heads/$branch" >/dev/null; then
+            echo "$branch exists already: nothing to do"
+            exit 0
+          fi
+          name=$([ "$WHAT" = mesa ] && echo Mesa || echo LLVM)
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git switch -c "$branch"
+          git commit -am "Pin $name $VERSION"
+          git push "https://x-access-token:${GH_TOKEN}@github.com/$REPO.git" "HEAD:refs/heads/$branch"
+          body=$(printf '%s\n' \
+            "$name $VERSION is out. mdm/bump.py pinned it in mdm/pins.json after checking the tarball's SHA-256 against the one $( [ "$WHAT" = mesa ] && echo "Mesa published in its release notes" || echo "GitHub publishes for the release asset" )." \
+            "" \
+            "The build was started on this branch (MDM llvmpipe build); merge once it is green and the DLLs were tried in the Windows 7 VMs, then tag \`mdm-<mesa version>-<n>\` to publish." \
+            "" \
+            "Opened by the weekly MDM pin bump workflow.")
+          gh pr create --repo "$REPO" --base "$BASE" --head "$branch" --title "Pin $name $VERSION" --body "$body"
+          gh workflow run mdm-build.yml --repo "$REPO" --ref "$branch"

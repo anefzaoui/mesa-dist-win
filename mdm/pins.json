@@ -1,0 +1,24 @@
+{
+  "mesa": {
+    "version": "26.3.1",
+    "url": "https://archive.mesa3d.org/mesa-26.3.1.tar.xz",
+    "sha256": "4e4e438eac7b840a9383988cbb7c08dad8041da544b9319fc26d319fa7348961",
+    "checksum_from": "https://gitlab.freedesktop.org/mesa/mesa/-/raw/main/docs/relnotes/26.3.1.rst"
+  },
+  "llvm": {
+    "version": "23.1.6",
+    "url": "https://github.com/llvm/llvm-project/releases/download/llvmorg-23.1.6/llvm-project-23.1.6.src.tar.xz",
+    "sha256": "d3b86ab29cfb4445a6652e5c2642ccc75e04e38084dde3701d323320f35a31da",
+    "checksum_from": "https://api.github.com/repos/llvm/llvm-project/releases/tags/llvmorg-23.1.6"
+  },
+  "winflexbison": {
+    "version": "2.5.26",
+    "url": "https://github.com/lexxmark/winflexbison/releases/download/v2.5.26/win_flex_bison-2.5.26.zip",
+    "sha256": "d6b348e63ef2a1101298ace92f70db4ce917af9ac85afd4e822bea9aa7f9e18a"
+  },
+  "msvc_toolset": "14.44",
+  "mdm_win7_check": {
+    "repository": "anefzaoui/misterdownloadmanager",
+    "commit": "881b9f8675455a163ad20587cad8249b40e6b1d0"
+  }
+}
